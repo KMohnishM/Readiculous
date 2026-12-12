@@ -1,0 +1,13 @@
+{
+  "name": "Readiculous — Understand More, Scroll Less",
+  "short_name": "Readiculous",
+  "description": "Personal briefings, discovery, and knowledge library.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF8F5",
+  "theme_color": "#C26D53",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
