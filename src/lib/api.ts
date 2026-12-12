@@ -66,4 +66,14 @@ export const api = {
       editionId: string;
       editionCount: number;
     }>('/ingest', { method: 'POST' }),
+
+  getVapidPublicKey: () => req<{ publicKey: string }>('/push/public-key'),
+  subscribePush: (sub: PushSubscriptionJSON) =>
+    req<{ ok: boolean }>('/push/subscribe', { method: 'POST', body: JSON.stringify(sub) }),
+  unsubscribePush: (endpoint: string) =>
+    req<{ ok: boolean }>('/push/unsubscribe', {
+      method: 'POST',
+      body: JSON.stringify({ endpoint }),
+    }),
+  testPush: () => req<{ sent: number; total?: number }>('/push/test', { method: 'POST' }),
 };

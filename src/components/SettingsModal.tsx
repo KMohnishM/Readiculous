@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Plus, Trash2 } from 'lucide-react';
+import { X, Plus, Trash2, Bell } from 'lucide-react';
 import {
   GEOGRAPHY_LABELS,
   GeographyId,
@@ -8,6 +8,11 @@ import {
   UserPreferences,
 } from '../types';
 import { api } from '../lib/api';
+import {
+  getCurrentPushSubscription,
+  isPushSupported,
+  subscribePushManager,
+} from '../lib/push';
 
 interface Props {
   open: boolean;
@@ -22,14 +27,63 @@ export default function SettingsModal({ open, onClose }: Props) {
   const [newGeo, setNewGeo] = useState<GeographyId>('hyderabad');
   const [newSub, setNewSub] = useState<string>(SUBJECTS[0]);
   const [saving, setSaving] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushMsg, setPushMsg] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
     api.getPreferences().then(setPrefs);
     api.getSources().then((r) => setSources(r.sources));
+    if (isPushSupported()) {
+      getCurrentPushSubscription().then((s) => setPushSubscribed(Boolean(s)));
+    }
   }, [open]);
 
   if (!open) return null;
+
+  const handleTogglePush = async () => {
+    if (!isPushSupported()) {
+      setPushMsg('Push notifications are not supported in this browser.');
+      return;
+    }
+    setPushBusy(true);
+    setPushMsg(null);
+    try {
+      if (pushSubscribed) {
+        const sub = await getCurrentPushSubscription();
+        if (sub) {
+          await api.unsubscribePush(sub.endpoint);
+          await sub.unsubscribe();
+        }
+        setPushSubscribed(false);
+        setPushMsg('Edition alerts disabled.');
+      } else {
+        const { publicKey } = await api.getVapidPublicKey();
+        if (!publicKey) throw new Error('VAPID key not configured.');
+        const sub = await subscribePushManager(publicKey);
+        await api.subscribePush(sub.toJSON());
+        setPushSubscribed(true);
+        setPushMsg('Edition alerts enabled!');
+      }
+    } catch (err: any) {
+      setPushMsg(err?.message || 'Failed to update notifications.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestPush = async () => {
+    setPushBusy(true);
+    try {
+      const res = await api.testPush();
+      setPushMsg(`Sent test alert (${res.sent} device${res.sent === 1 ? '' : 's'}).`);
+    } catch (err: any) {
+      setPushMsg(err?.message || 'Failed to send test alert.');
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const toggleGeo = (g: GeographyId) => {
     if (!prefs) return;
@@ -165,7 +219,34 @@ export default function SettingsModal({ open, onClose }: Props) {
               </div>
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-hairline/60 dark:border-night-border">
+              <div className="flex items-center gap-2 text-xs">
+                <Bell size={14} className="text-terracotta" />
+                <span>Edition Push Alerts</span>
+                {pushSubscribed && (
+                  <button
+                    type="button"
+                    disabled={pushBusy}
+                    onClick={handleTestPush}
+                    className="px-2 py-0.5 rounded-lg border border-hairline dark:border-night-border"
+                  >
+                    Test
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={handleTogglePush}
+                  className={`px-2.5 py-0.5 rounded-full font-medium ${
+                    pushSubscribed
+                      ? 'bg-sage text-white'
+                      : 'bg-paper dark:bg-night border border-hairline dark:border-night-border'
+                  }`}
+                >
+                  {pushSubscribed ? 'Enabled' : 'Enable'}
+                </button>
+                {pushMsg && <span className="text-sage">{pushMsg}</span>}
+              </div>
               <button
                 type="button"
                 disabled={saving}

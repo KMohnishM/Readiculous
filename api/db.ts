@@ -146,6 +146,14 @@ export function ensureSchema(): Promise<void> {
         )
       `;
 
+      await sql`
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+          endpoint TEXT PRIMARY KEY,
+          keys_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        )
+      `;
+
       // Seed default sources if empty
       const existingSources = await sql`SELECT COUNT(*)::int AS cnt FROM sources`;
       if ((existingSources[0]?.cnt ?? 0) === 0) {

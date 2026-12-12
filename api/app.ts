@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { ensureSchema, getSql } from './db.js';
 import { getIstDateAndEdition, runIngestionPipeline } from './ingestEngine.js';
+import { getVapidPublicKey, sendPushToAll } from './push.js';
 
 export const app = new Hono().basePath('/api');
 
@@ -365,4 +366,41 @@ app.put('/preferences', async (c) => {
 app.post('/ingest', async (c) => {
   const stats = await runIngestionPipeline({ maxAiCalls: 8 });
   return c.json(stats);
+});
+
+// PUSH NOTIFICATIONS
+app.get('/push/public-key', (c) => {
+  return c.json({ publicKey: getVapidPublicKey() });
+});
+
+app.post('/push/subscribe', async (c) => {
+  const body = await c.req.json();
+  const sql = getSql();
+  if (!body?.endpoint || !body?.keys) {
+    return c.json({ error: 'Invalid subscription' }, 400);
+  }
+  await sql`
+    INSERT INTO push_subscriptions (endpoint, keys_json, created_at)
+    VALUES (${body.endpoint}, ${JSON.stringify(body.keys)}, ${new Date().toISOString()})
+    ON CONFLICT (endpoint) DO UPDATE SET keys_json = EXCLUDED.keys_json
+  `;
+  return c.json({ ok: true });
+});
+
+app.post('/push/unsubscribe', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const sql = getSql();
+  if (body?.endpoint) {
+    await sql`DELETE FROM push_subscriptions WHERE endpoint = ${body.endpoint}`;
+  }
+  return c.json({ ok: true });
+});
+
+app.post('/push/test', async (c) => {
+  const result = await sendPushToAll({
+    title: 'Readiculous',
+    body: 'Edition alerts are active on this device.',
+    url: '/',
+  });
+  return c.json(result);
 });
