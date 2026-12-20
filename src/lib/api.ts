@@ -16,10 +16,15 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getToday: (edition?: 'morning' | 'evening') =>
-    req<{ edition: EditionMeta; availableEditions: EditionMeta[]; stories: StoryCluster[] }>(
-      edition ? `/today?edition=${edition}` : '/today'
-    ),
+  getToday: (edition?: 'morning' | 'evening', date?: string) => {
+    const params = new URLSearchParams();
+    if (edition) params.set('edition', edition);
+    if (date) params.set('date', date);
+    const qs = params.toString();
+    return req<{ edition: EditionMeta; availableEditions: EditionMeta[]; stories: StoryCluster[] }>(
+      qs ? `/today?${qs}` : '/today'
+    );
+  },
 
   explore: (params: { geography?: string; subject?: string; serendipity?: boolean; q?: string }) => {
     const sp = new URLSearchParams();

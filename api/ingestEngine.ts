@@ -583,6 +583,17 @@ export async function runIngestionPipeline(options?: { maxAiCalls?: number }) {
       created_at = EXCLUDED.created_at
   `;
 
+  // Auto-prune editions and unbookmarked clusters older than 90 days to stay well within Neon free tier
+  const cutoff = new Date(Date.now() - 90 * 86400_000);
+  const cutoffDate = cutoff.toISOString().slice(0, 10);
+  const cutoffIso = cutoff.toISOString();
+  await sql`DELETE FROM editions WHERE edition_date < ${cutoffDate}`;
+  await sql`
+    DELETE FROM story_clusters
+    WHERE created_at < ${cutoffIso}
+      AND id NOT IN (SELECT cluster_id FROM library_items)
+  `;
+
   return {
     sourcesScanned: activeSources.length,
     rawFetched: allRaw.length,

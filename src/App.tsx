@@ -31,7 +31,9 @@ export default function App() {
     const h = new Date().getHours();
     return h < 14 ? 'morning' : 'evening';
   });
+  const [selectedDate, setSelectedDate] = useState<string | undefined>(undefined);
   const [edition, setEdition] = useState<EditionMeta | null>(null);
+  const [availableEditions, setAvailableEditions] = useState<EditionMeta[]>([]);
   const [todayStories, setTodayStories] = useState<StoryCluster[]>([]);
   const [savedMap, setSavedMap] = useState<Map<string, string>>(new Map());
   const [selectedStory, setSelectedStory] = useState<StoryCluster | null>(null);
@@ -59,10 +61,11 @@ export default function App() {
     }
   }, []);
 
-  const loadToday = useCallback(async (type: 'morning' | 'evening') => {
+  const loadToday = useCallback(async (type: 'morning' | 'evening', date?: string) => {
     try {
-      const res = await api.getToday(type);
+      const res = await api.getToday(type, date);
       setEdition(res.edition);
+      setAvailableEditions(res.availableEditions ?? []);
       setTodayStories(res.stories);
     } catch (err) {
       console.error('Failed to load today edition:', err);
@@ -70,9 +73,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadToday(editionType);
+    loadToday(editionType, selectedDate);
     loadLibraryIndex();
-  }, [editionType, loadToday, loadLibraryIndex]);
+  }, [editionType, selectedDate, loadToday, loadLibraryIndex]);
 
   const handleSaveStory = async (story: StoryCluster, status: 'saved' | 'queued') => {
     await api.saveLibraryItem({ cluster_id: story.id, status });
@@ -88,7 +91,8 @@ export default function App() {
     setRefreshing(true);
     try {
       await api.triggerIngest();
-      await loadToday(editionType);
+      setSelectedDate(undefined);
+      await loadToday(editionType, undefined);
     } finally {
       setRefreshing(false);
     }
@@ -166,9 +170,12 @@ export default function App() {
         {section === 'today' && (
           <TodayView
             edition={edition}
+            availableEditions={availableEditions}
             stories={todayStories}
             selectedType={editionType}
+            selectedDate={selectedDate}
             onSelectType={setEditionType}
+            onSelectDate={setSelectedDate}
             savedMap={savedMap}
             onOpenStory={setSelectedStory}
             onSaveStory={handleSaveStory}

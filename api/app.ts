@@ -69,16 +69,27 @@ app.get('/health', async (c) => {
 app.get('/today', async (c) => {
   const sql = getSql();
   const requestedType = c.req.query('edition') as 'morning' | 'evening' | undefined;
+  const requestedDate = c.req.query('date');
   const { dateStr, editionType } = getIstDateAndEdition();
   const targetType = requestedType || editionType;
+  const targetDate = requestedDate || dateStr;
 
   let editions = (await sql`
     SELECT * FROM editions
-    WHERE edition_date = ${dateStr} AND edition_type = ${targetType}
+    WHERE edition_date = ${targetDate} AND edition_type = ${targetType}
     LIMIT 1
   `) as any[];
 
-  if (editions.length === 0) {
+  if (editions.length === 0 && requestedDate) {
+    editions = (await sql`
+      SELECT * FROM editions
+      WHERE edition_date = ${requestedDate}
+      ORDER BY created_at DESC
+      LIMIT 1
+    `) as any[];
+  }
+
+  if (editions.length === 0 && !requestedDate) {
     editions = (await sql`
       SELECT * FROM editions
       ORDER BY edition_date DESC, created_at DESC
@@ -114,7 +125,7 @@ app.get('/today', async (c) => {
     SELECT id, edition_date, edition_type, headline_note, created_at
     FROM editions
     ORDER BY edition_date DESC, created_at DESC
-    LIMIT 10
+    LIMIT 180
   `) as any[];
 
   return c.json({
