@@ -364,7 +364,7 @@ app.put('/preferences', async (c) => {
 
 // ON-DEMAND REFRESH / INGESTION
 app.post('/ingest', async (c) => {
-  const stats = await runIngestionPipeline({ maxAiCalls: 8 });
+  const stats = await runIngestionPipeline({ maxAiCalls: 20 });
   return c.json(stats);
 });
 

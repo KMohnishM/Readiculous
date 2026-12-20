@@ -218,11 +218,18 @@ async function fetchNewsData(source: { url: string; geography: GeographyId; defa
   }
 }
 
+function isEnglishTitle(title: string): boolean {
+  const asciiLetters = (title.match(/[a-zA-Z]/g) || []).length;
+  return title.length > 0 && asciiLetters / title.length >= 0.45;
+}
+
 function clusterItems(rawItems: RawItem[]): ClusterDraft[] {
   const clusters: { tokens: string[]; draft: ClusterDraft }[] = [];
 
   for (const item of rawItems) {
+    if (!isEnglishTitle(item.title)) continue;
     const tokens = tokenize(item.title);
+    if (tokens.length < 2) continue;
     const dedupeKey = tokens.slice(0, 8).join('-');
     let matched = false;
 
@@ -278,6 +285,7 @@ function clusterItems(rawItems: RawItem[]): ClusterDraft[] {
 }
 
 interface AiSynthesis {
+  subject?: SubjectName;
   summary: string;
   why_it_matters: string;
   historical_context: string;
@@ -303,6 +311,7 @@ async function synthesizeWithGemini(draft: ClusterDraft): Promise<AiSynthesis | 
   const prompt = `You are an objective, calm editorial intelligence assistant for a personal reader.
 Analyze this story cluster and return ONLY valid JSON with these exact keys:
 {
+  "subject": "Pick the single best match from: ${SUBJECTS.join(' | ')}",
   "summary": "2-3 concise, factual sentences summarizing the core development without clickbait.",
   "why_it_matters": "1-2 sentences explaining why this development is significant.",
   "historical_context": "1-2 sentences of relevant background or historical context.",
@@ -318,7 +327,7 @@ Analyze this story cluster and return ONLY valid JSON with these exact keys:
 
 Title: ${draft.title}
 Geography: ${draft.geography}
-Subject: ${draft.subject}
+Default Subject: ${draft.subject}
 Sources:
 ${sourceBlock}
 
@@ -349,7 +358,11 @@ ${contextBlock}`;
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!text) return null;
     const parsed = JSON.parse(text);
+    const validSubject = (SUBJECTS as readonly string[]).includes(parsed.subject)
+      ? (parsed.subject as SubjectName)
+      : draft.subject;
     return {
+      subject: validSubject,
       summary: String(parsed.summary || draft.descriptions[0] || draft.title),
       why_it_matters: String(parsed.why_it_matters || ''),
       historical_context: String(parsed.historical_context || ''),
@@ -404,7 +417,10 @@ export function getIstDateAndEdition(): { dateStr: string; editionType: 'morning
 export async function runIngestionPipeline(options?: { maxAiCalls?: number }) {
   await ensureSchema();
   const sql = getSql();
-  const maxAiCalls = options?.maxAiCalls ?? 14;
+  // Purge legacy broken empty-dedupeKey clusters if any
+  await sql`DELETE FROM story_clusters WHERE dedupe_key = '' OR length(dedupe_key) < 3`;
+
+  const maxAiCalls = options?.maxAiCalls ?? 22;
 
   const activeSources = (await sql`SELECT * FROM sources WHERE is_active = TRUE`) as any[];
 
@@ -425,23 +441,43 @@ export async function runIngestionPipeline(options?: { maxAiCalls?: number }) {
     return scoreB - scoreA;
   });
 
-  // Prioritize diverse geographies so Hyd, Vizag, AP, Telangana, National & Global all appear
+  // Select up to 30 diverse clusters: balance across Geographies, Subjects, and Serendipity
   const selected: ClusterDraft[] = [];
-  const geoBuckets = new Map<string, ClusterDraft[]>();
-  for (const c of clusters) {
-    const arr = geoBuckets.get(c.geography) ?? [];
-    arr.push(c);
-    geoBuckets.set(c.geography, arr);
+  const usedKeys = new Set<string>();
+  const subjectCounts = new Map<string, number>();
+
+  const pickNext = (predicate: (c: ClusterDraft) => boolean): ClusterDraft | null => {
+    // Prefer a subject with the lowest count so topics are broadly distributed
+    const candidates = clusters.filter((c) => !usedKeys.has(c.dedupeKey) && predicate(c));
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => (subjectCounts.get(a.subject) ?? 0) - (subjectCounts.get(b.subject) ?? 0));
+    const chosen = candidates[0];
+    usedKeys.add(chosen.dedupeKey);
+    subjectCounts.set(chosen.subject, (subjectCounts.get(chosen.subject) ?? 0) + 1);
+    return chosen;
+  };
+
+  // 1. Reserve 3 serendipity / outside-bubble slots first
+  for (let i = 0; i < 3; i++) {
+    const s = pickNext((c) => c.isSerendipity);
+    if (s) selected.push(s);
   }
 
+  // 2. Round-robin across all 6 geographies while preferring underrepresented subjects
   const geoOrder: GeographyId[] = ['global', 'national', 'ap', 'telangana', 'hyderabad', 'visakhapatnam'];
-  for (let round = 0; round < 5 && selected.length < 28; round++) {
+  for (let round = 0; round < 5 && selected.length < 30; round++) {
     for (const g of geoOrder) {
-      const bucket = geoBuckets.get(g);
-      if (bucket && bucket[round] && selected.length < 28) {
-        selected.push(bucket[round]);
-      }
+      if (selected.length >= 30) break;
+      const item = pickNext((c) => c.geography === g);
+      if (item) selected.push(item);
     }
+  }
+
+  // 3. Fill any remaining slots up to 30 with underrepresented subjects
+  while (selected.length < 30) {
+    const extra = pickNext(() => true);
+    if (!extra) break;
+    selected.push(extra);
   }
 
   let aiCalls = 0;
@@ -502,6 +538,8 @@ export async function runIngestionPipeline(options?: { maxAiCalls?: number }) {
       note: `${s.publisher}: ${s.title}`,
     }));
 
+    const finalSubject = synth.subject ?? draft.subject;
+
     await sql`
       INSERT INTO story_clusters (
         id, title, dedupe_key, geography, subject, is_serendipity, is_developing, is_longform,
@@ -509,7 +547,7 @@ export async function runIngestionPipeline(options?: { maxAiCalls?: number }) {
         speculation_json, perspectives_json, timeline_json, sources_json, why_recommended,
         reading_minutes, importance_score, published_at, created_at
       ) VALUES (
-        ${id}, ${draft.title}, ${draft.dedupeKey}, ${draft.geography}, ${draft.subject},
+        ${id}, ${draft.title}, ${draft.dedupeKey}, ${draft.geography}, ${finalSubject},
         ${draft.isSerendipity}, ${draft.isDeveloping}, ${draft.isLongform},
         ${synth.summary}, ${synth.why_it_matters}, ${synth.historical_context},
         ${JSON.stringify(synth.facts)}, ${JSON.stringify(synth.analysis)},
@@ -522,10 +560,10 @@ export async function runIngestionPipeline(options?: { maxAiCalls?: number }) {
     savedClusterIds.push(id);
   }
 
-  // Build Today's finite Morning or Evening Edition
+  // Build Today's finite Morning or Evening Edition (deduplicated)
   const prefsRows = (await sql`SELECT * FROM preferences WHERE id = 'default'`) as any[];
-  const editionLimit = prefsRows[0]?.edition_limit ?? 12;
-  const editionClusterIds = savedClusterIds.slice(0, editionLimit);
+  const editionLimit = prefsRows[0]?.edition_limit ?? 20;
+  const editionClusterIds = Array.from(new Set(savedClusterIds)).slice(0, editionLimit);
   const { dateStr, editionType } = getIstDateAndEdition();
   const editionId = `${dateStr}-${editionType}`;
 

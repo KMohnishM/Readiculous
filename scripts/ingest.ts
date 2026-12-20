@@ -7,7 +7,7 @@ import { sendPushToAll } from '../api/push.js';
 
 async function main() {
   console.log('[Readiculous] Starting content ingestion & intelligence pipeline...');
-  const stats = await runIngestionPipeline({ maxAiCalls: 16 });
+  const stats = await runIngestionPipeline({ maxAiCalls: 22 });
   console.log('[Readiculous] Ingestion complete:', stats);
 
   const label = stats.editionId.endsWith('morning') ? 'Morning' : 'Evening';

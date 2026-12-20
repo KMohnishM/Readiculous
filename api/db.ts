@@ -140,8 +140,8 @@ export function ensureSchema(): Promise<void> {
           subject_weights_json TEXT NOT NULL,
           morning_time TEXT NOT NULL DEFAULT '07:00',
           evening_time TEXT NOT NULL DEFAULT '19:00',
-          serendipity_count INTEGER NOT NULL DEFAULT 2,
-          edition_limit INTEGER NOT NULL DEFAULT 12,
+          serendipity_count INTEGER NOT NULL DEFAULT 3,
+          edition_limit INTEGER NOT NULL DEFAULT 20,
           updated_at TEXT NOT NULL
         )
       `;
@@ -154,21 +154,18 @@ export function ensureSchema(): Promise<void> {
         )
       `;
 
-      // Seed default sources if empty
-      const existingSources = await sql`SELECT COUNT(*)::int AS cnt FROM sources`;
-      if ((existingSources[0]?.cnt ?? 0) === 0) {
-        const now = new Date().toISOString();
-        for (const s of DEFAULT_SOURCES) {
-          await sql`
-            INSERT INTO sources (id, name, url, kind, geography, default_subject, is_active, is_serendipity, created_at)
-            VALUES (${s.id}, ${s.name}, ${s.url}, ${s.kind}, ${s.geography}, ${s.default_subject}, TRUE, ${Boolean(s.is_serendipity)}, ${now})
-            ON CONFLICT (id) DO NOTHING
-          `;
-        }
+      // Ensure all default sources exist (idempotent)
+      const now = new Date().toISOString();
+      for (const s of DEFAULT_SOURCES) {
+        await sql`
+          INSERT INTO sources (id, name, url, kind, geography, default_subject, is_active, is_serendipity, created_at)
+          VALUES (${s.id}, ${s.name}, ${s.url}, ${s.kind}, ${s.geography}, ${s.default_subject}, TRUE, ${Boolean(s.is_serendipity)}, ${now})
+          ON CONFLICT (id) DO NOTHING
+        `;
       }
 
-      // Seed default preferences if empty
-      const existingPrefs = await sql`SELECT id FROM preferences WHERE id = 'default'`;
+      // Seed default preferences if empty, or upgrade legacy 12-limit to 20
+      const existingPrefs = await sql`SELECT id, edition_limit FROM preferences WHERE id = 'default'`;
       if (existingPrefs.length === 0) {
         const weights: Record<string, number> = {};
         SUBJECTS.forEach((sub) => {
@@ -182,11 +179,13 @@ export function ensureSchema(): Promise<void> {
             ${JSON.stringify(weights)},
             '07:00',
             '19:00',
-            2,
-            12,
+            3,
+            20,
             ${new Date().toISOString()}
           )
         `;
+      } else if (existingPrefs[0]?.edition_limit === 12) {
+        await sql`UPDATE preferences SET edition_limit = 20, serendipity_count = 3 WHERE id = 'default'`;
       }
     })().catch((err) => {
       schemaPromise = null;
